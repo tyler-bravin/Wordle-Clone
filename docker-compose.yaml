@@ -1,5 +1,8 @@
 # Local full-stack setup: `docker compose up --build` gets you the whole app
 # at http://localhost:5173 talking to the API at http://localhost:8080.
+# Local host ports are published by docker-compose.override.yml, which
+# Docker Compose loads automatically. This file only exposes ports to the
+# compose network, so production deployments don't publish them publicly.
 #
 # For Coolify: point a "Docker Compose" resource at this file, then in the
 # Coolify UI set:
@@ -21,8 +24,8 @@ services:
   backend:
     build:
       context: ./backend
-    ports:
-      - "8080:8080"
+    expose:
+      - "8080"
     environment:
       # Comma-separated list of origins allowed to call this API.
       WORDLE_ALLOWED_ORIGINS: ${WORDLE_ALLOWED_ORIGINS:-http://localhost:5173}
@@ -38,8 +41,8 @@ services:
         # Must be reachable from the *browser*, not from inside the backend
         # container - use the backend's public URL, not its service name.
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080}
-    ports:
-      - "5173:80"
+    expose:
+      - "80"
     depends_on:
       - backend
     restart: unless-stopped
