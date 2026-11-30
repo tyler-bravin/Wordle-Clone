@@ -1,0 +1,14 @@
+# Local development only: publishes host ports so the app is reachable at
+# http://localhost:5173 (frontend) and http://localhost:8080 (API).
+# Docker Compose loads this file automatically alongside docker-compose.yaml.
+# Coolify deploys docker-compose.yaml on its own, so these ports are never
+# published in production.
+
+services:
+  backend:
+    ports:
+      - "8080:8080"
+
+  frontend:
+    ports:
+      - "5173:80"
