@@ -16,6 +16,13 @@ RUN npm run build
 
 # --- Runtime stage -----------------------------------------------------------
 FROM nginx:1.27-alpine
+
+# The CSP's connect-src needs the backend origin. The nginx image renders
+# /etc/nginx/templates/*.template with envsubst on startup, substituting only
+# variables that are actually set - so nginx's own $uri etc. are left alone.
+ARG VITE_API_BASE_URL
+ENV API_ORIGIN=$VITE_API_BASE_URL
+COPY security-headers.inc.template /etc/nginx/templates/security-headers.inc.template
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 
