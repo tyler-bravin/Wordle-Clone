@@ -33,6 +33,7 @@ A Wordle clone with a **Java/Spring Boot** backend and a **React/TypeScript** fr
 * **Subtle Sound Effects**: Synthesized on the fly with the Web Audio API rather than sample files - soft key ticks, per-tile reveal tones pitched by result, and a short win/lose sting timed to land after the flip cascade finishes. A `[sound]`/`[muted]` toggle in the titlebar turns it all off, persisted in `localStorage`.
 * **Dockerized & Coolify-Ready**: Multi-stage Dockerfiles for both services plus a `docker-compose.yaml` that doubles as the Coolify deployment target — see the Deployment section below.
 * **Redis-Backed Sessions**: Game sessions and Endless shuffle bags are persisted in Redis rather than backend heap, so an in-progress game survives a backend restart/redeploy — and the backend could scale to multiple instances without losing session state.
+* **Rate Limiting & Security Headers**: Per-IP fixed-window limits counted in Redis (strictest on Custom puzzle creation, which calls an external API), answering `429` with `Retry-After`; the client IP comes from `X-Forwarded-For` only when the request arrives via the reverse proxy, so it can't be spoofed. The frontend's nginx sends a strict Content-Security-Policy with no `unsafe-inline`, plus frame, referrer and permissions policies.
 
 ---
 
@@ -113,6 +114,7 @@ This assumes a Coolify instance with a domain you control and DNS already pointe
 2.  **Assign domains** per service in the Coolify UI — `backend` (e.g. `wordle-api.yourdomain.dev`) and `frontend` (e.g. `wordle.yourdomain.dev`). Coolify provisions Let's Encrypt certs and Traefik routing automatically.
 3.  **Set environment variables** on `backend`:
     * `WORDLE_ALLOWED_ORIGINS` = the frontend's final domain — the API rejects browser requests from anywhere else.
+    * Optional: `WORDLE_RATE_LIMIT_CREATE_CUSTOM` (default 10/hour), `WORDLE_RATE_LIMIT_DICTIONARY` (30/min), `WORDLE_RATE_LIMIT_GAME` (120/min) per IP, or `WORDLE_RATE_LIMIT_ENABLED=false` to turn limiting off.
 4.  **Set the build argument** on `frontend`:
     * `VITE_API_BASE_URL` = the backend's final domain. This is baked into the static bundle at build time, so it must be set *before* deploying, and redeployed if the backend domain ever changes.
 5.  **Deploy.** Coolify builds both Dockerfiles and starts the stack.
