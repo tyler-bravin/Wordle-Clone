@@ -1,0 +1,15 @@
+# Rendered at container start by the nginx image's envsubst step (anything in
+# /etc/nginx/templates/*.template), which fills in ${API_ORIGIN} - the backend
+# the browser is allowed to call - and writes the result to
+# /etc/nginx/conf.d/security-headers.inc. The .inc extension keeps it out of
+# nginx's conf.d/*.conf glob; nginx.conf includes it per location instead.
+#
+# CSP notes: everything (JS, CSS, fonts via @fontsource) is self-hosted, and
+# React's style={} props go through the CSSOM rather than style attributes, so
+# no 'unsafe-inline' is needed anywhere.
+add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' ${API_ORIGIN}; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+add_header X-Frame-Options "DENY" always;
+add_header X-Content-Type-Options "nosniff" always;
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+add_header Cross-Origin-Opener-Policy "same-origin" always;

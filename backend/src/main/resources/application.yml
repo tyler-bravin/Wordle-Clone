@@ -1,5 +1,9 @@
 server:
   port: ${PORT:8080}
+  # Behind Traefik, take the client IP from X-Forwarded-For - but only when the
+  # request comes from a private-network address (the proxy). Rate limiting is
+  # keyed on this IP; see RateLimitInterceptor.
+  forward-headers-strategy: native
 
 spring:
   application:
@@ -31,6 +35,24 @@ wordle:
   # expiring - bounds storage growth since there are no accounts to tie cleanup to.
   session-ttl: ${WORDLE_SESSION_TTL:2d}
   bag-ttl: ${WORDLE_BAG_TTL:30d}
+  # Per-IP request limits, counted in Redis in fixed windows. Over the limit,
+  # the API answers 429 with a Retry-After header. See RateLimiter.
+  rate-limit:
+    enabled: ${WORDLE_RATE_LIMIT_ENABLED:true}
+    buckets:
+      # Creating Custom puzzles: each one calls an external dictionary API and
+      # stores a puzzle in Redis, so this is the one worth throttling hard.
+      create-custom:
+        requests: ${WORDLE_RATE_LIMIT_CREATE_CUSTOM:10}
+        window: 1h
+      # Post-game definition lookups, proxied to free third-party APIs.
+      dictionary:
+        requests: ${WORDLE_RATE_LIMIT_DICTIONARY:30}
+        window: 1m
+      # Everything else - generous enough that fast Endless play never hits it.
+      game:
+        requests: ${WORDLE_RATE_LIMIT_GAME:120}
+        window: 1m
 
 management:
   endpoints:
