@@ -82,7 +82,12 @@ public class DictionaryService {
      *         response (never an exception) if neither did
      */
     public WordDefinitionResponse lookup(String word) {
-        return cache.computeIfAbsent(word, this::fetch);
+        // A miss may just be an outage, so only hits are cached (null isn't stored).
+        WordDefinitionResponse hit = cache.computeIfAbsent(word, w -> {
+            WordDefinitionResponse fetched = fetch(w);
+            return fetched.found() ? fetched : null;
+        });
+        return hit != null ? hit : WordDefinitionResponse.notFound(word);
     }
 
     private WordDefinitionResponse fetch(String word) {
