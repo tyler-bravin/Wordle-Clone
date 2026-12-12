@@ -33,7 +33,7 @@ A Wordle clone with a **Java/Spring Boot** backend and a **React/TypeScript** fr
 * **Subtle Sound Effects**: Synthesized on the fly with the Web Audio API rather than sample files - soft key ticks, per-tile reveal tones pitched by result, and a short win/lose sting timed to land after the flip cascade finishes. A `[sound]`/`[muted]` toggle in the titlebar turns it all off, persisted in `localStorage`.
 * **Dockerized & Coolify-Ready**: Multi-stage Dockerfiles for both services plus a `docker-compose.yaml` that doubles as the Coolify deployment target — see the Deployment section below.
 * **Redis-Backed Sessions**: Game sessions and Endless shuffle bags are persisted in Redis rather than backend heap, so an in-progress game survives a backend restart/redeploy — and the backend could scale to multiple instances without losing session state.
-* **Rate Limiting & Security Headers**: Per-IP fixed-window limits counted in Redis (strictest on Custom puzzle creation, which calls an external API), answering `429` with `Retry-After`; the client IP comes from `X-Forwarded-For` only when the request arrives via the reverse proxy, so it can't be spoofed. The frontend's nginx sends a strict Content-Security-Policy with no `unsafe-inline`, plus frame, referrer and permissions policies.
+* **Rate Limiting & Security Headers**: Per-IP fixed-window limits counted in Redis (strictest on Custom puzzle creation, which calls an external API), answering `429` with `Retry-After`; the client IP comes from Cloudflare's `CF-Connecting-IP` only when the connection really came from Cloudflare, so it can't be spoofed. The frontend's nginx sends a strict Content-Security-Policy with no `unsafe-inline`, plus frame, referrer and permissions policies.
 
 ---
 
@@ -52,7 +52,7 @@ The backend never sends the answer word to the client until a game ends, so it c
 
 **Daily mode** derives a deterministic answer from the calendar date: the 2,315-word answer list is shuffled once at startup with a fixed seed, and the day index (days since a fixed epoch) picks a word from that shuffled order.
 
-**Endless mode** uses a per-player shuffle bag: a randomly-ordered queue of every answer word. Each round pops the next word off the queue; once it's empty, a fresh shuffle refills it — guaranteeing the full answer pool gets seen before anything repeats, without ever showing the same order twice.
+**Endless mode** uses a per-player shuffle bag: a random order of every answer word, rebuilt from a stored seed and a count of words dealt. Each round takes the next word; once they've all been dealt, a fresh shuffle starts — guaranteeing the full answer pool gets seen before anything repeats, without ever showing the same order twice.
 
 **Custom mode** is different from the other two in one important way: Daily/Endless only accept guesses that are in the curated `allowed.txt` dictionary (~14.8k 5-letter words), but a Custom puzzle's word can be any length from 3-8, so guesses are checked against a separate, much broader ~149k-word general English list (`custom_guesses.txt`) instead. The puzzle's *answer* is validated differently - once, at creation time, by looking it up via the same dictionary API used for the post-game definition - and since that live API and the bundled guess list aren't guaranteed to agree on every word, the answer itself is always accepted as a guess regardless of whether it's in the bundled list. A short hand-curated denylist blocks obviously offensive words at creation too. See `CustomPuzzleService`'s Javadoc for the full reasoning.
 
@@ -127,7 +127,7 @@ This is a portfolio project, not a production service, so a few corners were cut
 
 * **No accounts**: Endless mode's no-repeat guarantee is scoped to a `playerId` in `localStorage`, not a real user account. Game state lives in Redis keyed by `gameId`/`playerId` with a TTL (`WORDLE_SESSION_TTL` / `WORDLE_BAG_TTL`), rather than anything tied to a real user, since there's no login to tie it to.
 * **Third-party dictionary dependency**: The definition lookup depends on two free external APIs (a Wiktionary-backed fallback covers words the primary source's dataset tends to skip, like common function words) with no SLA between them. It's deliberately isolated from actual gameplay, so this only affects that one bonus feature — see `DictionaryService`'s Javadoc.
-* **No abuse protection on Custom puzzle creation**: no rate-limiting, no CAPTCHA — anyone can mint `/custom/{id}` links as fast as they like. The denylist (`backend/src/main/resources/words/denylist.txt`) is a short, hand-curated baseline, not a claim of comprehensive moderation.
+* **Light abuse protection on Custom puzzle creation**: 10 new links per hour per IP by default, but no CAPTCHA. The denylist (`backend/src/main/resources/words/denylist.txt`) is a short, hand-curated baseline, not a claim of comprehensive moderation.
 
 ---
 
