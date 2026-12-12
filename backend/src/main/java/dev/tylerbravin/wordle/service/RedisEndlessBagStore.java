@@ -1,14 +1,10 @@
 package dev.tylerbravin.wordle.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.tylerbravin.wordle.config.GameProperties;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -20,49 +16,39 @@ import java.util.UUID;
 @Component
 class RedisEndlessBagStore implements EndlessBagStore {
 
-    private static final String KEY_PREFIX = "wordle:bag:";
-    private static final TypeReference<ArrayDeque<String>> BAG_TYPE = new TypeReference<>() {
-    };
+    // Not "wordle:bag:", which held whole word lists until they expire.
+    private static final String KEY_PREFIX = "wordle:endless-bag:";
+    private static final String SEED = "seed";
+    private static final String DEALT = "dealt";
 
     private final StringRedisTemplate redis;
-    private final ObjectMapper objectMapper;
     private final GameProperties properties;
 
-    RedisEndlessBagStore(StringRedisTemplate redis, ObjectMapper objectMapper, GameProperties properties) {
+    RedisEndlessBagStore(StringRedisTemplate redis, GameProperties properties) {
         this.redis = redis;
-        this.objectMapper = objectMapper;
         this.properties = properties;
     }
 
     @Override
-    public void save(UUID playerId, Deque<String> bag) {
-        redis.opsForValue().set(KEY_PREFIX + playerId, writeJson(bag), properties.bagTtl());
+    public void create(UUID playerId, long seed) {
+        String key = KEY_PREFIX + playerId;
+        redis.opsForHash().putAll(key, Map.of(SEED, String.valueOf(seed), DEALT, "0"));
+        redis.expire(key, properties.bagTtl());
     }
 
     @Override
-    public Optional<Deque<String>> find(UUID playerId) {
-        String json = redis.opsForValue().get(KEY_PREFIX + playerId);
-        return json == null ? Optional.empty() : Optional.of(readJson(json));
+    public Optional<Bag> find(UUID playerId) {
+        Map<Object, Object> bag = redis.opsForHash().entries(KEY_PREFIX + playerId);
+        return bag.containsKey(SEED)
+                ? Optional.of(new Bag(Long.parseLong((String) bag.get(SEED)), Long.parseLong((String) bag.get(DEALT))))
+                : Optional.empty();
     }
 
     @Override
-    public boolean exists(UUID playerId) {
-        return Boolean.TRUE.equals(redis.hasKey(KEY_PREFIX + playerId));
-    }
-
-    private String writeJson(Deque<String> bag) {
-        try {
-            return objectMapper.writeValueAsString(bag);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Failed to serialize endless bag", e);
-        }
-    }
-
-    private Deque<String> readJson(String json) {
-        try {
-            return objectMapper.readValue(json, BAG_TYPE);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Failed to deserialize endless bag", e);
-        }
+    public long incrementDealt(UUID playerId) {
+        String key = KEY_PREFIX + playerId;
+        long dealt = redis.opsForHash().increment(key, DEALT, 1);
+        redis.expire(key, properties.bagTtl());
+        return dealt;
     }
 }
