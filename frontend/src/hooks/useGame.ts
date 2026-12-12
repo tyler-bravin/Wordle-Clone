@@ -83,6 +83,9 @@ export function useGame(
   const [shake, setShake] = useState(false);
   const errorTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noticeTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The game state a guess was last sent for. A second Enter before the updated
+  // state has rendered would submit the same guess again and cost a turn.
+  const submittedForRef = useRef<GameState | null>(null);
   const onFinishedRef = useRef(onFinished);
   onFinishedRef.current = onFinished;
   // Read via ref, not as a direct useCallback dependency below - hardMode must
@@ -216,10 +219,12 @@ export function useGame(
     setLoading(true);
     try {
       await startFresh();
+    } catch (err) {
+      showError(err instanceof ApiRequestError ? err.message : "Couldn't start a new game - try again");
     } finally {
       setLoading(false);
     }
-  }, [startFresh]);
+  }, [startFresh, showError]);
 
   const typeLetter = useCallback(
     (letter: string) => {
@@ -282,14 +287,15 @@ export function useGame(
   }, [game, cursor, letters]);
 
   const submitGuess = useCallback(async () => {
-    if (!game || game.status !== "IN_PROGRESS") return;
+    if (!game || game.status !== "IN_PROGRESS" || submittedForRef.current === game) return;
     if (letters.length !== game.wordLength || letters.some((l) => l === "")) {
       showError("Not enough letters");
       return;
     }
     const guess = letters.join("");
+    submittedForRef.current = game;
     try {
-      const updated = await gameApi.submitGuess(game.gameId, guess);
+      const updated = await gameApi.submitGuess(game.gameId, guess, game.guesses.length + 1);
       setGame(updated);
       resetInput(updated.wordLength);
 
@@ -314,6 +320,7 @@ export function useGame(
         onFinishedRef.current(updated);
       }
     } catch (err) {
+      submittedForRef.current = null;
       if (err instanceof ApiRequestError) {
         // The server already crafts a specific message for every rejection
         // reason (not a word, hard-mode violation, etc.) - show it as-is

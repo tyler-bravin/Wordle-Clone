@@ -1,22 +1,26 @@
 package dev.tylerbravin.wordle.service;
 
+import com.sun.net.httpserver.HttpServer;
 import dev.tylerbravin.wordle.config.GameProperties;
 import dev.tylerbravin.wordle.dto.WordDefinitionResponse;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Exercises {@link DictionaryService#toResponse} and
  * {@link DictionaryService#toResponseFromWiktionary} directly against
- * hand-built fixtures, rather than the network-calling {@code fetch} methods -
- * no real HTTP call is made, so this doesn't depend on either external API
- * being up.
+ * hand-built fixtures; the one caching test uses a local stub server. Nothing
+ * here depends on either external API being up.
  */
 class DictionaryServiceTest {
 
@@ -24,6 +28,33 @@ class DictionaryServiceTest {
             new GameProperties(6, 5, LocalDate.of(2024, 1, 1), 20240101L, "https://example.invalid", "https://fallback.invalid",
                     Duration.ofDays(2), Duration.ofDays(30))
     );
+
+    @Test
+    void aWordLookedUpDuringAnOutageIsFoundOnceTheApiRecovers() throws IOException {
+        AtomicBoolean up = new AtomicBoolean(false);
+        byte[] body = """
+                [{"word":"crane","meanings":[{"partOfSpeech":"noun","definitions":[{"definition":"A bird."}]}]}]
+                """.getBytes(StandardCharsets.UTF_8);
+        HttpServer api = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        api.createContext("/", exchange -> {
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(up.get() ? 200 : 503, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        api.start();
+        try {
+            String url = "http://127.0.0.1:" + api.getAddress().getPort();
+            DictionaryService dictionary = new DictionaryService(new GameProperties(
+                    6, 5, LocalDate.of(2024, 1, 1), 20240101L, url, url, Duration.ofDays(2), Duration.ofDays(30)));
+
+            assertThat(dictionary.lookup("crane").found()).isFalse();
+            up.set(true);
+            assertThat(dictionary.lookup("crane").found()).isTrue();
+        } finally {
+            api.stop(0);
+        }
+    }
 
     @Test
     void mapsFirstDefinitionAndPhoneticFromEntries() {

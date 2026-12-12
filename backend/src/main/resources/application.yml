@@ -1,8 +1,8 @@
 server:
   port: ${PORT:8080}
-  # Behind Traefik, take the client IP from X-Forwarded-For - but only when the
-  # request comes from a private-network address (the proxy). Rate limiting is
-  # keyed on this IP; see RateLimitInterceptor.
+  # Behind Traefik, take the remote IP from X-Forwarded-For - but only when the
+  # request comes from a private-network address (the proxy). Rate limiting
+  # starts from this IP; see RateLimitInterceptor for the Cloudflare step.
   forward-headers-strategy: native
 
 spring:

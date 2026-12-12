@@ -3,22 +3,24 @@ package dev.tylerbravin.wordle.service;
 import dev.tylerbravin.wordle.exception.PlayerNotFoundException;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Deque;
 import java.util.List;
+import java.util.SplittableRandom;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Backs Endless mode with a classic "shuffle bag": each player gets their own
- * randomly-ordered queue of every answer word. Words are dealt out one at a time
+ * random order of every answer word. Words are dealt out one at a time
  * via {@link #nextWord(UUID)} and never repeat until the bag empties, at which
  * point it is reshuffled and refilled from the full pool - so across a long
  * Endless session a player sees every word before any word repeats, but the
  * order itself is unpredictable.
  * <p>
- * State is persisted via {@link EndlessBagStore}, keyed by a per-player
+ * Only a random seed and a count of words dealt are persisted, via
+ * {@link EndlessBagStore}; the order is rebuilt from them each time. (So changing
+ * the answer list reorders everyone's current cycle.) They're keyed by a per-player
  * {@code playerId} the client persists (e.g. in localStorage) so the bag survives
  * across individual Endless rounds and backend restarts.
  */
@@ -44,7 +46,7 @@ public class EndlessBagService {
      */
     public UUID createPlayer() {
         UUID playerId = UUID.randomUUID();
-        bagStore.save(playerId, freshBag());
+        bagStore.create(playerId, ThreadLocalRandom.current().nextLong());
         return playerId;
     }
 
@@ -53,7 +55,7 @@ public class EndlessBagService {
      * @return true if a bag exists for this id (i.e. it's safe to deal from)
      */
     public boolean hasPlayer(UUID playerId) {
-        return bagStore.exists(playerId);
+        return bagStore.find(playerId).isPresent();
     }
 
     /**
@@ -65,16 +67,13 @@ public class EndlessBagService {
      * @throws PlayerNotFoundException if no bag exists for this id
      */
     public DealtWord nextWord(UUID playerId) {
-        Deque<String> bag = bagStore.find(playerId).orElseThrow(() -> new PlayerNotFoundException(playerId));
-        if (bag.isEmpty()) {
-            bag = freshBag();
-        }
-        String word = bag.poll();
-        bagStore.save(playerId, bag);
+        long seed = bagStore.find(playerId).orElseThrow(() -> new PlayerNotFoundException(playerId)).seed();
+        long index = bagStore.incrementDealt(playerId) - 1;
 
         int totalWords = answerPool.size();
-        int position = totalWords - bag.size();
-        return new DealtWord(word, position, totalWords);
+        int indexInCycle = (int) (index % totalWords);
+        String word = shuffled(seed + index / totalWords).get(indexInCycle);
+        return new DealtWord(word, indexInCycle + 1, totalWords);
     }
 
     /**
@@ -83,18 +82,20 @@ public class EndlessBagService {
      *         size if the bag doesn't exist yet
      */
     public int wordsRemaining(UUID playerId) {
-        return bagStore.find(playerId).map(Deque::size).orElse(answerPool.size());
+        int totalWords = answerPool.size();
+        long dealt = bagStore.find(playerId).map(EndlessBagStore.Bag::dealt).orElse(0L);
+        return dealt == 0 ? totalWords : totalWords - 1 - (int) ((dealt - 1) % totalWords);
     }
 
     public int totalWords() {
         return answerPool.size();
     }
 
-    private Deque<String> freshBag() {
-        List<String> shuffled = new ArrayList<>(answerPool);
-        // Deliberately no fixed seed here - unlike the daily word, each Endless
-        // cycle should be genuinely unpredictable, not just stable-but-obscure.
-        Collections.shuffle(shuffled);
-        return new ArrayDeque<>(shuffled);
+    private List<String> shuffled(long seed) {
+        List<String> words = new ArrayList<>(answerPool);
+        // Not java.util.Random: its sequences are too alike for neighbouring seeds,
+        // which is what consecutive cycles use.
+        Collections.shuffle(words, new SplittableRandom(seed));
+        return words;
     }
 }

@@ -53,4 +53,29 @@ class RateLimitInterceptorTest {
             interceptor.preHandle(request("POST", "/api/custom", "203.0.113.7"), new MockHttpServletResponse(), null);
         }).doesNotThrowAnyException();
     }
+
+    @Test
+    void playersBehindTheSameCloudflareAddressAreCountedSeparately() {
+        assertThatCode(() -> {
+            createPuzzle("172.70.1.1", "198.51.100.1");
+            createPuzzle("172.70.1.1", "198.51.100.2");
+        }).doesNotThrowAnyException();
+
+        assertThatThrownBy(() -> createPuzzle("172.70.1.1", "198.51.100.1"))
+                .isInstanceOf(RateLimitExceededException.class);
+    }
+
+    @Test
+    void ignoresAFakeCloudflareHeaderOnADirectConnection() throws Exception {
+        createPuzzle("203.0.113.7", "198.51.100.1");
+
+        assertThatThrownBy(() -> createPuzzle("203.0.113.7", "198.51.100.2"))
+                .isInstanceOf(RateLimitExceededException.class);
+    }
+
+    private void createPuzzle(String remoteAddr, String cfConnectingIp) throws Exception {
+        MockHttpServletRequest request = request("POST", "/api/custom", remoteAddr);
+        request.addHeader("CF-Connecting-IP", cfConnectingIp);
+        interceptor.preHandle(request, new MockHttpServletResponse(), null);
+    }
 }

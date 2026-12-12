@@ -61,7 +61,12 @@ export function Game({ mode, onModeChange, puzzleId, onCreateCustom, hardMode, o
     mode,
     (finished) => {
       if (finished.status === "WON" || finished.status === "LOST") {
-        recordResult(finished.status, finished.guesses.length, finished.gameId);
+        recordResult(
+          finished.status,
+          finished.guesses.length,
+          finished.gameId,
+          finished.mode === "DAILY" ? finished.roundNumber : null
+        );
       }
     },
     puzzleId,

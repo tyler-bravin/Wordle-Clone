@@ -50,7 +50,8 @@ export function Keyboard({ guesses, onLetter, onEnter, onBackspace, onSkip, onAr
   }, [disabled, onEnter, onBackspace, onSkip, onArrowLeft, onLetter]);
 
   return (
-    <div className="keyboard">
+    // Clicked keys must not take focus, or the next physical Enter presses them again.
+    <div className="keyboard" onMouseDown={(e) => e.preventDefault()}>
       {ROWS.map((row, i) => (
         <div key={i} className="keyboard__row">
           {row.map((key) => {
