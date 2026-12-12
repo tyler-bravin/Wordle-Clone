@@ -9,6 +9,8 @@ export interface Stats {
   /** Index 0..5 = wins in 1..6 guesses. */
   guessDistribution: number[];
   lastRecordedGameId: string | null;
+  /** Day number of the last Daily game recorded, so a missed day ends the streak. Null outside Daily. */
+  lastDay: number | null;
 }
 
 const EMPTY_STATS: Stats = {
@@ -18,6 +20,7 @@ const EMPTY_STATS: Stats = {
   maxStreak: 0,
   guessDistribution: [0, 0, 0, 0, 0, 0],
   lastRecordedGameId: null,
+  lastDay: null,
 };
 
 function loadStats(storageKey: string): Stats {
@@ -55,13 +58,15 @@ export function useStats(storageKey: string) {
   }, [storageKey, stats]);
 
   const recordResult = useCallback(
-    (status: Extract<GameStatus, "WON" | "LOST">, guessCount: number, gameId: string) => {
+    (status: Extract<GameStatus, "WON" | "LOST">, guessCount: number, gameId: string, day: number | null) => {
       setStats((prev) => {
         if (prev.lastRecordedGameId === gameId) {
           return prev; // already recorded this exact game
         }
 
         const won = status === "WON";
+        const missedADay = day !== null && prev.lastDay !== null && day > prev.lastDay + 1;
+        const streak = won ? (missedADay ? 1 : prev.currentStreak + 1) : 0;
         const distribution = [...prev.guessDistribution];
         if (won && guessCount >= 1 && guessCount <= 6) {
           distribution[guessCount - 1] += 1;
@@ -70,10 +75,11 @@ export function useStats(storageKey: string) {
         return {
           gamesPlayed: prev.gamesPlayed + 1,
           gamesWon: prev.gamesWon + (won ? 1 : 0),
-          currentStreak: won ? prev.currentStreak + 1 : 0,
-          maxStreak: won ? Math.max(prev.maxStreak, prev.currentStreak + 1) : prev.maxStreak,
+          currentStreak: streak,
+          maxStreak: Math.max(prev.maxStreak, streak),
           guessDistribution: distribution,
           lastRecordedGameId: gameId,
+          lastDay: day,
         };
       });
     },
