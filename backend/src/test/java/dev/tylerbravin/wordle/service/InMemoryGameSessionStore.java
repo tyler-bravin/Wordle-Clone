@@ -16,6 +16,16 @@ class InMemoryGameSessionStore implements GameSessionStore {
     }
 
     @Override
+    public synchronized boolean replace(GameSession updated, int expectedGuesses) {
+        GameSession current = sessions.get(updated.id());
+        if (current == null || current.guesses().size() != expectedGuesses) {
+            return false;
+        }
+        sessions.put(updated.id(), updated);
+        return true;
+    }
+
+    @Override
     public Optional<GameSession> find(UUID gameId) {
         return Optional.ofNullable(sessions.get(gameId));
     }

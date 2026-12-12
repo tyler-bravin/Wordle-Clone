@@ -4,8 +4,10 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.tylerbravin.wordle.config.GameProperties;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -18,6 +20,13 @@ import java.util.UUID;
 class RedisGameSessionStore implements GameSessionStore {
 
     private static final String KEY_PREFIX = "wordle:game:";
+
+    private static final RedisScript<Boolean> REPLACE = RedisScript.of("""
+            local current = redis.call('GET', KEYS[1])
+            if not current or #cjson.decode(current).guesses ~= tonumber(ARGV[1]) then return false end
+            redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
+            return true
+            """, Boolean.class);
 
     private final StringRedisTemplate redis;
     private final ObjectMapper objectMapper;
@@ -32,6 +41,12 @@ class RedisGameSessionStore implements GameSessionStore {
     @Override
     public void save(GameSession session) {
         redis.opsForValue().set(KEY_PREFIX + session.id(), writeJson(session), properties.sessionTtl());
+    }
+
+    @Override
+    public boolean replace(GameSession updated, int expectedGuesses) {
+        return Boolean.TRUE.equals(redis.execute(REPLACE, List.of(KEY_PREFIX + updated.id()),
+                String.valueOf(expectedGuesses), writeJson(updated), String.valueOf(properties.sessionTtl().toMillis())));
     }
 
     @Override

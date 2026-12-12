@@ -89,7 +89,7 @@ public class GameController {
             @PathVariable UUID gameId,
             @Valid @RequestBody GuessRequest request
     ) {
-        return ResponseEntity.ok(gameService.submitGuess(gameId, request.guess()));
+        return ResponseEntity.ok(gameService.submitGuess(gameId, request.guess(), request.guessNumber()));
     }
 
     /**

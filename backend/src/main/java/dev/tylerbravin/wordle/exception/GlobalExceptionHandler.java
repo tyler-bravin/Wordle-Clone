@@ -47,6 +47,11 @@ public class GlobalExceptionHandler {
         return errorResponse(HttpStatus.CONFLICT, ex.getMessage());
     }
 
+    @ExceptionHandler(GuessConflictException.class)
+    public ResponseEntity<Map<String, Object>> handleGuessConflict(GuessConflictException ex) {
+        return errorResponse(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
     @ExceptionHandler(CustomPuzzleNotFoundException.class)
     public ResponseEntity<Map<String, Object>> handleCustomPuzzleNotFound(CustomPuzzleNotFoundException ex) {
         return errorResponse(HttpStatus.NOT_FOUND, ex.getMessage());

@@ -10,6 +10,7 @@ import dev.tylerbravin.wordle.dto.LetterResult;
 import dev.tylerbravin.wordle.exception.CustomPuzzleNotFoundException;
 import dev.tylerbravin.wordle.exception.GameAlreadyFinishedException;
 import dev.tylerbravin.wordle.exception.GameNotFoundException;
+import dev.tylerbravin.wordle.exception.GuessConflictException;
 import dev.tylerbravin.wordle.exception.HardModeChangeNotAllowedException;
 import dev.tylerbravin.wordle.exception.HardModeViolationException;
 import dev.tylerbravin.wordle.exception.WordNotInDictionaryException;
@@ -165,8 +166,11 @@ public class GameService {
      *
      * @param gameId id of an in-progress game
      * @param rawGuess the guessed word, any casing
+     * @param guessNumber which guess this is, counting from 1, or null if the client didn't say.
+     *         Resending a guess that was already recorded returns the current state unchanged.
      * @return updated state, including the answer if this guess won or lost the game
      * @throws GameNotFoundException if no session exists for this id
+     * @throws GuessConflictException if the game has changed since the client last saw it
      * @throws GameAlreadyFinishedException if the game already ended
      * @throws WordNotInDictionaryException if the guess isn't a recognized word - DAILY/ENDLESS check
      *         against the curated Wordle dictionary, CUSTOM against a much broader general English
@@ -178,14 +182,24 @@ public class GameService {
      *         constraint established by an earlier guess this game - checked before scoring, so a
      *         rejected guess is never recorded or counted against {@code maxGuesses}
      */
-    public GameStateResponse submitGuess(UUID gameId, String rawGuess) {
+    public GameStateResponse submitGuess(UUID gameId, String rawGuess, Integer guessNumber) {
         GameSession session = requireSession(gameId);
 
+        String guess = rawGuess.trim().toLowerCase();
+        int guessesMade = session.guesses().size();
+
+        if (guessNumber != null && guessNumber != guessesMade + 1) {
+            boolean alreadyRecorded = guessNumber >= 1 && guessNumber <= guessesMade
+                    && session.guesses().get(guessNumber - 1).guess().equals(guess);
+            if (alreadyRecorded) {
+                return toResponse(session);
+            }
+            throw new GuessConflictException();
+        }
         if (session.isFinished()) {
             throw new GameAlreadyFinishedException();
         }
 
-        String guess = rawGuess.trim().toLowerCase();
         boolean recognized = switch (session.mode()) {
             case CUSTOM -> guess.equals(session.answer()) || wordService.isValidCustomGuess(guess);
             case DAILY, ENDLESS -> wordService.isValidGuess(guess);
@@ -208,14 +222,16 @@ public class GameService {
         GameStatus newStatus;
         if (won) {
             newStatus = GameStatus.WON;
-        } else if (session.guesses().size() + 1 >= session.maxGuesses()) {
+        } else if (guessesMade + 1 >= session.maxGuesses()) {
             newStatus = GameStatus.LOST;
         } else {
             newStatus = GameStatus.IN_PROGRESS;
         }
 
         GameSession updated = session.withGuess(result, newStatus);
-        sessionStore.save(updated);
+        if (!sessionStore.replace(updated, guessesMade)) {
+            throw new GuessConflictException();
+        }
 
         return toResponse(updated);
     }
@@ -245,7 +261,9 @@ public class GameService {
         }
 
         GameSession updated = session.withHardMode(hardMode);
-        sessionStore.save(updated);
+        if (!sessionStore.replace(updated, 0)) {
+            throw new GuessConflictException();
+        }
         return toResponse(updated);
     }
 

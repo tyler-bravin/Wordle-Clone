@@ -51,10 +51,11 @@ export const gameApi = {
 
   getGame: (gameId: string) => request<GameState>(`/api/game/${gameId}`),
 
-  submitGuess: (gameId: string, guess: string) =>
+  /** `guessNumber` counts from 1, so resending after a lost response doesn't cost another turn. */
+  submitGuess: (gameId: string, guess: string, guessNumber: number) =>
     request<GameState>(`/api/game/${gameId}/guess`, {
       method: "POST",
-      body: JSON.stringify({ guess }),
+      body: JSON.stringify({ guess, guessNumber }),
     }),
 
   /** Only succeeds server-side if no guess has been made yet this game - see useGame's Javadoc-style comment. */

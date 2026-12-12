@@ -6,6 +6,7 @@ import dev.tylerbravin.wordle.dto.GameMode;
 import dev.tylerbravin.wordle.dto.GameStateResponse;
 import dev.tylerbravin.wordle.exception.CustomPuzzleNotFoundException;
 import dev.tylerbravin.wordle.exception.GameNotFoundException;
+import dev.tylerbravin.wordle.exception.GuessConflictException;
 import dev.tylerbravin.wordle.exception.HardModeChangeNotAllowedException;
 import dev.tylerbravin.wordle.exception.HardModeViolationException;
 import dev.tylerbravin.wordle.exception.WordNotInDictionaryException;
@@ -17,6 +18,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -60,6 +62,46 @@ class GameServiceTest {
         assertThat(utcDateTime.getHour()).isZero();
         assertThat(utcDateTime.getMinute()).isZero();
         assertThat(utcDateTime.getSecond()).isZero();
+    }
+
+    @Test
+    void resendingARecordedGuessDoesNotCostAnotherTurn() {
+        UUID gameId = gameService.startEndlessGame(null, false).game().gameId();
+
+        gameService.submitGuess(gameId, "fuzzy", 1);
+        GameStateResponse resent = gameService.submitGuess(gameId, "fuzzy", 1);
+        assertThat(resent.guesses()).hasSize(1);
+
+        // Deliberately repeating a word is still a real guess, as in the original game.
+        assertThat(gameService.submitGuess(gameId, "fuzzy", 2).guesses()).hasSize(2);
+    }
+
+    @Test
+    void aDifferentGuessForATurnAlreadyTakenIsRejected() {
+        UUID gameId = gameService.startEndlessGame(null, false).game().gameId();
+        gameService.submitGuess(gameId, "fuzzy", 1);
+
+        assertThatThrownBy(() -> gameService.submitGuess(gameId, "jazzy", 1))
+                .isInstanceOf(GuessConflictException.class);
+        assertThat(gameService.getGame(gameId).guesses()).hasSize(1);
+    }
+
+    @Test
+    void aGuessScoredAgainstAnOutdatedSessionIsRejected() {
+        GameSession session = GameSession.start(UUID.randomUUID(), GameMode.ENDLESS, 1, "crane", 6, false);
+        GameSessionStore store = new InMemoryGameSessionStore() {
+            @Override
+            public Optional<GameSession> find(UUID gameId) {
+                return Optional.of(session); // every request reads the session before any guess is saved
+            }
+        };
+        store.save(session);
+        GameService racing = new GameService(wordService, endlessBagService, new GuessEvaluator(), properties, clock,
+                store, customPuzzleStore, new HardModeValidator());
+
+        racing.submitGuess(session.id(), "fuzzy", null);
+        assertThatThrownBy(() -> racing.submitGuess(session.id(), "jazzy", null))
+                .isInstanceOf(GuessConflictException.class);
     }
 
     @Test
@@ -145,7 +187,7 @@ class GameServiceTest {
 
         // "batter" is a real word but not 5 letters, so it isn't in the curated
         // Daily/Endless dictionary - Custom mode checks a much broader list instead.
-        GameStateResponse response = gameService.submitGuess(started.gameId(), "batter");
+        GameStateResponse response = gameService.submitGuess(started.gameId(), "batter", null);
 
         assertThat(response.guesses()).hasSize(1);
     }
@@ -156,7 +198,7 @@ class GameServiceTest {
         customPuzzleStore.save(new CustomPuzzle(puzzleId, "quartz", 6, clock.instant(), clock.instant().plus(Duration.ofHours(24)), false));
         GameStateResponse started = gameService.startCustomGame(puzzleId);
 
-        assertThatThrownBy(() -> gameService.submitGuess(started.gameId(), "zzqxxz"))
+        assertThatThrownBy(() -> gameService.submitGuess(started.gameId(), "zzqxxz", null))
                 .isInstanceOf(WordNotInDictionaryException.class);
     }
 
@@ -170,7 +212,7 @@ class GameServiceTest {
         customPuzzleStore.save(new CustomPuzzle(puzzleId, "zzqxxz", 6, clock.instant(), clock.instant().plus(Duration.ofHours(24)), false));
         GameStateResponse started = gameService.startCustomGame(puzzleId);
 
-        GameStateResponse response = gameService.submitGuess(started.gameId(), "zzqxxz");
+        GameStateResponse response = gameService.submitGuess(started.gameId(), "zzqxxz", null);
 
         assertThat(response.status().name()).isEqualTo("WON");
     }
@@ -181,7 +223,7 @@ class GameServiceTest {
         customPuzzleStore.save(new CustomPuzzle(puzzleId, "sky", 3, clock.instant(), clock.instant().plus(Duration.ofHours(24)), false));
         GameStateResponse started = gameService.startCustomGame(puzzleId);
 
-        GameStateResponse response = gameService.submitGuess(started.gameId(), "sky");
+        GameStateResponse response = gameService.submitGuess(started.gameId(), "sky", null);
 
         assertThat(response.status().name()).isEqualTo("WON");
         assertThat(response.answer()).isEqualTo("sky");
@@ -191,7 +233,7 @@ class GameServiceTest {
     void submitGuessStillRejectsNonDictionaryWordsForDailyGames() {
         GameStateResponse started = gameService.startDailyGame(false);
 
-        assertThatThrownBy(() -> gameService.submitGuess(started.gameId(), "zzzzz"))
+        assertThatThrownBy(() -> gameService.submitGuess(started.gameId(), "zzzzz", null))
                 .isInstanceOf(WordNotInDictionaryException.class);
     }
 
@@ -205,10 +247,10 @@ class GameServiceTest {
 
         // "board" vs "crane" reveals position 3 ('a', 1-indexed) CORRECT and 'r' PRESENT
         // (crane has an r, just not at board's position).
-        gameService.submitGuess(started.gameId(), "board");
+        gameService.submitGuess(started.gameId(), "board", null);
 
         // "moist" keeps neither constraint - no 'a' in position 3, no 'r' at all.
-        assertThatThrownBy(() -> gameService.submitGuess(started.gameId(), "moist"))
+        assertThatThrownBy(() -> gameService.submitGuess(started.gameId(), "moist", null))
                 .isInstanceOf(HardModeViolationException.class);
 
         // The rejected guess must not have been recorded or counted against maxGuesses.
@@ -223,10 +265,10 @@ class GameServiceTest {
                 puzzleId, "crane", 6, clock.instant(), clock.instant().plus(Duration.ofHours(24)), true));
         GameStateResponse started = gameService.startCustomGame(puzzleId);
 
-        gameService.submitGuess(started.gameId(), "board"); // locks position 3 = 'a', requires an 'r'
+        gameService.submitGuess(started.gameId(), "board", null); // locks position 3 = 'a', requires an 'r'
 
         // "crane" keeps 'a' in position 3 and contains 'r' - fully compliant, and also the answer.
-        GameStateResponse response = gameService.submitGuess(started.gameId(), "crane");
+        GameStateResponse response = gameService.submitGuess(started.gameId(), "crane", null);
 
         assertThat(response.guesses()).hasSize(2);
         assertThat(response.status().name()).isEqualTo("WON");
@@ -246,7 +288,7 @@ class GameServiceTest {
     @Test
     void setHardModeThrowsOnceAGuessHasBeenMade() {
         GameStateResponse started = gameService.startEndlessGame(null, false).game();
-        gameService.submitGuess(started.gameId(), "crane");
+        gameService.submitGuess(started.gameId(), "crane", null);
 
         assertThatThrownBy(() -> gameService.setHardMode(started.gameId(), true))
                 .isInstanceOf(HardModeChangeNotAllowedException.class);
